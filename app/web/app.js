@@ -1,7 +1,7 @@
 'use strict';
 const app = document.querySelector('#app');
 const nav = document.querySelector('#nav');
-const key = 'hotel.v1';
+import {api, APIError} from './api.js';
 const icons = {
   search:'<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>',
   book:'<path d="M5 3h14v18l-7-5-7 5z"/>',
@@ -15,157 +15,269 @@ const icons = {
 const icon = name => '<svg aria-hidden="true" viewBox="0 0 24 24">'+icons[name]+'</svg>';
 function date(offset=0) {
   const d = new Date();
-  return new Date(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate()+offset)).toISOString().slice(0,10);
+  return new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()+offset)).toISOString().slice(0,10);
 }
 const fmt = s => new Date(s+'T12:00:00').toLocaleDateString('ru-RU',{day:'numeric', month:'short',year:'numeric'}).replace(' г.','');
 const money = x => x.toLocaleString('ru-RU')+' ₽';
 const people = n => n+(n===1?' гость':' гостя');
 const nights = n => n+((n%100>=11 && n%100<=14)?' ночей':n%10===1?' ночь':[2,3,4].includes(n%10)?' ночи':' ночей');
-const query = {start_date:date(1),end_date:date(3),guests:2,room_id:0};
-let type='', catalogue=[], screen='home', result, chosen, historyList=[];
-const detail = {
- 101:'Односпальная кровать · 14 м²',203:'Большая кровать · 22 м²',305:'Рабочая зона · 25 м²',
- 302:'Гостиная зона · 32 м²',204:'Две спальни · 40 м²',401:'Вид на озеро · 46 м²',402:'Кухня и терраса · 60 м²'
-};
-const roomFor = b => catalogue.find(r=>r.room_number===b.room_id);
-function request(action, selection=query) {
-  return JSON.parse(hotelEngine(JSON.stringify({action,selection,type,history:historyList,today:date()})));
+
+const stay = {start_date:date(1), end_date:date(3), guests:2};
+const progress = document.querySelector('#progress');
+const hero = `<div class="brand"><span>✦</span> Лучшая</div>
+  <div class="hero"><img src="lake.svg" alt="Гостиница у озера на закате"></div>`;
+const dates = b => fmt(b.start_date) + ' – ' + fmt(b.end_date);
+const primary = (act, text, i='next') =>
+  `<button class="primary" data-act="${act}">${text}${icon(i)}</button>`;
+const link = (act, text) => `<button class="link" data-act="${act}">${text}</button>`;
+const alertBox = '<div role="alert"></div>';
+const escape = text => String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+  .replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+
+let screen, user, result, category, selected, intentKey, bookings, chosen;
+let busy = false;
+
+function error(message) {
+  const box = app.querySelector('[role=alert]');
+  box.textContent = message;
+  box.scrollIntoView({block:'nearest'});
 }
-function persist(r) {
-  if (r.error) return error(r.error);
-  try { localStorage.setItem(key,JSON.stringify(r.history)); }
-  catch { return error('Не удалось сохранить изменения. Проверьте свободное место.'); }
-  historyList=r.history;
-  return true;
+
+// Serialize UI actions so a late response cannot replace a newer screen.
+async function run(action) {
+  if (busy) return;
+  busy = true;
+  app.inert = nav.inert = true;
+  progress.textContent = 'Загрузка…';
+  try {
+    await action();
+  } catch (e) {
+    if ((e.status === 401 || e.code === 'csrf_failed') && user) {
+      // Resume only for the same account. Mutations need fresh confirmation.
+      const resume = {id:user.id, screen};
+      auth('login', resume);
+      error('Сессия истекла. Войдите снова, чтобы продолжить.');
+    } else {
+      error(e instanceof APIError ? e.message : 'Нет ответа от сервера. Проверьте соединение и повторите.');
+    }
+  } finally {
+    progress.textContent = '';
+    app.inert = nav.inert = busy = false;
+  }
 }
-function error(msg) {
-  const a=app.querySelector('[role=alert]');
-  a.textContent=msg;
-  a.scrollIntoView({block:'nearest'});
-  return false;
-}
-const alertBox='<div role="alert"></div>';
-const primary = (id,text,i='next')=>'<button class="primary" data-act="'+id+'">'+text+icon(i)+'</button>';
-function view(name,html,title='') {
-  screen=name;
-  app.innerHTML=(title?'<header><button aria-label="Назад" data-act="back">'+icon('back')+'</button><h1>'+title+'</h1></header>':'')+html;
-  const mine=['mine','cancel','done'].includes(name);
-  nav.innerHTML=['Поиск','Мои брони'].map((text,i)=>'<button data-act="'+(i?'mine':'home')+'" aria-current="'+(mine===!!i)+'">'+icon(i?'book':'search')+text+'</button>').join('');
+
+function view(name, html, title='') {
+  screen = name;
+  app.innerHTML = (title ? `<header><button aria-label="Назад" data-act="back">${icon('back')}</button>
+    <h1>${title}</h1></header>` : '') + html;
+  nav.hidden = !user;
+  const mine = ['mine','cancel','done'].includes(name);
+  nav.innerHTML = user ? ['Поиск','Мои брони'].map((text,i) => `<button data-act="${i?'mine':'home'}"
+    aria-current="${mine===!!i}">${icon(i?'book':'search')}${text}</button>`).join('') : '';
   scrollTo(0,0);
 }
-function home(){
-  view('home',`
-    <div class="brand"><span>✦</span> Лучшая <small>Демо</small></div>
-    <div class="hero"><img src="lake.svg" alt="Гостиница у озера на закате"></div>
+
+function auth(mode='login', resume) {
+  user = null;
+  bookings = chosen = null;
+  const login = mode === 'login';
+  view('auth', `${hero}
+    <h1>${login?'Вход':'Регистрация'}</h1>
+    <form>
+      <section class="card fields">
+        <label>Email<input id="email" type="email" required maxlength="254"
+          placeholder="guest@example.test" autocomplete="username"></label>
+        <label>Пароль<input id="password" type="password" required minlength="${login?1:12}"
+          placeholder="${login?'Введите пароль':'От 12 до 128 символов'}"
+          autocomplete="${login?'current-password':'new-password'}"></label>
+      </section>
+      ${alertBox}${primary('submit', login?'Войти':'Создать аккаунт')}
+    </form>
+    ${login?link('register','Зарегистрироваться'):link('login','Уже есть аккаунт? Войти')}
+    <p class="note">Учебный проект. Используйте вымышленные данные.</p>`);
+  app.querySelector('form').onsubmit = event => {
+    event.preventDefault();
+    const email = document.querySelector('#email').value.trim();
+    const password = document.querySelector('#password').value;
+    run(async () => {
+      user = (await api[mode]({email, password})).user;
+      if (resume?.id === user.id) {
+        if (resume.screen === 'confirm') return confirmRoom();
+        if (resume.screen === 'cancel' || resume.screen === 'mine') {
+          home();
+          return mine();
+        }
+      }
+      home();
+    });
+  };
+}
+
+function home() {
+  result = selected = intentKey = chosen = bookings = null;
+  category = '';
+  view('home', `${hero}
     <h1>Найти номер</h1>
     <section class="search">
       <div class="dates">${[['start_date','Заезд'],['end_date','Выезд']].map(([id,label])=>`
         <label><span>${icon('date')}${label}</span>
-        <b class="calendar" aria-hidden="true">${query[id]?fmt(query[id]):'Выбрать'}</b>
-        <input aria-label="${label}" type="date" id="${id}" value="${query[id]}" min="${date()}"></label>`).join('')}</div>
+        <b class="calendar" aria-hidden="true">${stay[id]?fmt(stay[id]):'Выбрать'}</b>
+        <input aria-label="${label}" type="date" id="${id}" value="${stay[id]}" min="${date()}"></label>`).join('')}</div>
       <div class="row"><span>${icon('user')}Гости</span>
-      <div class="counter"><button data-act="minus" aria-label="Убрать гостя">−</button><b id="count"></b><button data-act="plus" aria-label="Добавить гостя">+</button></div></div>
-      <label class="row"><span>${icon('bed')}Категория</span>
-      <select aria-label="Категория" id="type"><option value="">Все номера</option>${catalogue.map(r=>'<option>'+r.type+'</option>').join('')}</select></label>
+      <div class="counter"><button data-act="minus" aria-label="Убрать гостя">−</button>
+      <b id="count"></b><button data-act="plus" aria-label="Добавить гостя">+</button></div></div>
     </section>
     ${alertBox}${primary('search','Показать номера')}
-    <p class="note">Учебные брони хранятся на этом устройстве</p>`);
-  document.querySelector('#type').value=type;
+    <div class="account"><small>${escape(user.email)}</small>${link('logout','Выйти')}</div>`);
   counter();
 }
-function counter(){
-  document.querySelector('#count').textContent=query.guests;
-  app.querySelector('[data-act=minus]').disabled=query.guests<=1;
-  app.querySelector('[data-act=plus]').disabled=query.guests>=4;
+
+function counter() {
+  document.querySelector('#count').textContent = stay.guests;
+  app.querySelector('[data-act=minus]').disabled = stay.guests <= 1;
+  app.querySelector('[data-act=plus]').disabled = stay.guests >= 4;
 }
-const dates = b=>fmt(b.start_date)+' – '+fmt(b.end_date);
-function search(){
-  result=request('search');
-  if(result.error){home();return error(result.error);}
-  view('results',`
-   <button class="summary" data-act="home">${dates(query)} · ${people(query.guests)} <u>Изменить</u></button>
-   ${result.rooms.length?'<p class="label">Доступно · '+result.rooms.length+'</p>':empty('Свободных номеров нет','Попробуйте другие даты или категорию.','home','Изменить поиск')}
-   ${result.rooms.map(r=>`<button class="room card" data-act="choose" data-no="${r.room_number}">
-    <img alt="" class="photo p${r.room_number}" src="room.svg"><div><h2>${r.type}</h2><p>№ ${r.room_number} · ${detail[r.room_number]}</p>
-    <strong>${money(r.price*result.nights)}</strong> <small>за ${nights(result.nights)}</small></div>${icon('next')}</button>`).join('')}`,'Номера');
+
+async function search() {
+  for (const id of ['start_date','end_date']) stay[id] = document.getElementById(id).value;
+  if (!stay.start_date || !stay.end_date) return error('Выберите даты заезда и выезда.');
+  if (stay.end_date <= stay.start_date) return error('Выезд должен быть позже заезда.');
+  result = await api.rooms(stay);
+  results();
 }
-function empty(title,body,act,text){
- return `<div class="empty">${icon('book')}<h2>${title}</h2><p>${body}</p>${primary(act,text)}</div>`;
+
+function results() {
+  const types = [...new Set(result.rooms.map(r => r.type))];
+  const rooms = result.rooms.filter(r => !category || r.type === category);
+  view('results', `
+    <button class="summary" data-act="home">${dates(stay)} · ${people(stay.guests)} <u>Изменить</u></button>
+    ${alertBox}
+    ${rooms.length ? `<label class="row"><span>${icon('bed')}Категория</span>
+      <select aria-label="Категория" id="type"><option value="">Все номера</option>
+      ${types.map(t => `<option>${escape(t)}</option>`).join('')}</select></label>`
+      : empty('Свободных номеров нет','Попробуйте другие даты или число гостей.','home','Изменить поиск')}
+    ${rooms.map(r => `<button class="room card" data-act="choose" data-no="${r.room_number}">
+      <img alt="" class="photo p${r.room_number}" src="room.svg"><div><h2>${escape(r.type)}</h2>
+      <p>№ ${r.room_number} · Мест: ${r.capacity}</p>
+      <strong>${money(r.price*result.nights)}</strong> <small>за ${nights(result.nights)}</small>
+      </div>${icon('next')}</button>`).join('')}`, 'Номера');
+  if (rooms.length) document.querySelector('#type').value = category;
 }
-function ticket(b){
- const r=roomFor(b);
- return `<section class="card ticket"><h2>${r.type} · № ${b.room_id}</h2><p>${dates(b)}</p>
- <div class="row">${people(b.guests)}<strong>${money(b.total)}</strong></div></section>`;
+
+function empty(title,body,act,text) {
+  return `<div class="empty">${icon('book')}<h2>${title}</h2><p>${body}</p>${primary(act,text)}</div>`;
 }
-function confirmRoom(){
- const r=roomFor(query);
- view('confirm',`<img class="cover p${r.room_number}" src="room.svg" alt="Иллюстрация номера">
- <h1>${r.type} · № ${r.room_number}</h1><p>${detail[r.room_number]}</p>
- <section class="card info">
- <div class="row">Заезд<b>${fmt(query.start_date)}</b></div>
- <div class="row">Выезд<b>${fmt(query.end_date)}</b></div>
- <div class="row">Гости<b>${query.guests}</b></div>
- <div class="row">${money(r.price)} × ${nights(result.nights)}<strong>${money(r.price*result.nights)}</strong></div></section>
- ${alertBox}${primary('book','Забронировать','tick')}
- <p class="note">Демо · Без оплаты и передачи данных</p>`,'Проверка брони');
+
+function ticket(b) {
+  return `<section class="card ticket"><h2>Номер № ${b.room_id}</h2>
+    <p>${dates(b)}</p><b>${b.status === 'cancelled'?'Отменена':'Активна'}</b>
+    <div class="row">${people(b.guests)}<strong>${money(b.total)}</strong></div></section>`;
 }
-function mine(){
- view('mine','<h1>Мои брони</h1>'+ (historyList.length?historyList.map(b=>`
-  <article>${ticket(b)}${b.start_date>=date()?'<button class="link" data-act="ask" data-no="'+b.id+'">Отменить бронь</button>':''}</article>`).join(''):empty('Здесь пока пусто','Выберите даты и найдите подходящий номер.','home','Найти номер')),'');
+
+function confirmRoom() {
+  view('confirm', `<img class="cover p${selected.room_number}" src="room.svg" alt="Иллюстрация номера">
+    <h2>${escape(selected.type)} · № ${selected.room_number}</h2>
+    <section class="card info">
+    <div class="row">Заезд<b>${fmt(stay.start_date)}</b></div>
+    <div class="row">Выезд<b>${fmt(stay.end_date)}</b></div>
+    <div class="row">Гости<b>${stay.guests}</b></div>
+    <div class="row">${money(selected.price)} × ${nights(result.nights)}
+      <strong>${money(selected.price*result.nights)}</strong></div></section>
+    ${alertBox}${primary('book','Забронировать','tick')}
+    <p class="note">Без оплаты. Отмена доступна до дня заезда по UTC.</p>`, 'Проверка брони');
 }
-window.goBack=function(){
- if(screen==='home')return false;
- if(screen==='confirm')search();
- else if(['done','cancel'].includes(screen))mine();
- else home();
- return true;
-};
-document.addEventListener('input',e=>{
- const id=e.target.id;
- if(id==='type')type=e.target.value;
- if(['start_date','end_date'].includes(id)){
-    query[id]=e.target.value;
-    e.target.previousElementSibling.textContent=query[id]?fmt(query[id]):'Выбрать';
+
+async function book() {
+  try {
+    const b = await api.book({...stay, room_id:selected.room_number}, intentKey);
+    view('done', `<div class="empty"><div class="seal">${icon('tick')}</div>
+      <h1>Номер забронирован</h1></div>${ticket(b)}${alertBox}${primary('mine','Мои брони')}`);
+  } catch (e) {
+    if (e.code !== 'room_unavailable') throw e;
+    home();
+    error('Этот номер уже занят. Обновите поиск, чтобы выбрать другой.');
   }
- const box=app.querySelector('[role=alert]');
- if(box)box.textContent='';
-});
-document.addEventListener('click',e=>{
- if(e.target.type==='date' && e.target.showPicker){
-   try { e.target.showPicker(); } catch { /* The system picker may already be open. */ }
- }
- const button=e.target.closest('button');
- if(!button || button.disabled)return;
- const no=Number(button.dataset.no);
- switch(button.dataset.act){
- case 'plus':query.guests++;counter();break;
- case 'minus':query.guests--;counter();break;
- case 'home':home();break;
- case 'back':window.goBack();break;
- case 'mine':mine();break;
- case 'search':
-   for(const id of ['start_date','end_date'])query[id]=document.getElementById(id).value;
-   type=document.querySelector('#type').value;
-   search();break;
- case 'choose':query.room_id=no;confirmRoom();break;
- case 'book':
-   if(screen!=='confirm'||!persist(request('book')))break;
-   view('done',`<div class="empty"><div class="seal">${icon('tick')}</div><h1>Номер забронирован</h1>
-    <p>Учебная бронь сохранена на устройстве</p></div>${ticket(historyList[0])}${primary('mine','Мои брони')}`);break;
- case 'ask':
-   chosen=historyList.find(b=>b.id===no);
-   view('cancel',ticket(chosen)+alertBox+primary('cancel','Отменить бронь','tick')+'<button class="link" data-act="mine">Оставить бронь</button>','Отменить бронь?');break;
- case 'cancel':if(persist(request('cancel',chosen)))mine();break;
- }
-});
-async function start(){
- const runtime=new Go();
- const bytes=await (await fetch('engine.wasm')).arrayBuffer();
- const module=await WebAssembly.instantiate(bytes,runtime.importObject);
- runtime.run(module.instance);
- catalogue=request('catalogue').rooms;
- historyList=JSON.parse(localStorage.getItem(key)||'[]');
- if(!Array.isArray(historyList)||!historyList.every(b=>roomFor(b)&&Number.isInteger(b.id)&&Number.isInteger(b.total)&&Number.isInteger(b.guests)))throw Error();
- home();
 }
-start().catch(()=>{app.textContent='Не удалось загрузить приложение. Обновите Android System WebView и перезапустите приложение. Если данные повреждены, очистите хранилище приложения. Это удалит учебные брони.';});
+
+async function mine() {
+  bookings = (await api.bookings()).bookings;
+  view('mine', '<h1>Мои брони</h1>' + alertBox + (bookings.length ? bookings.map((b,i) => `
+    <article>${ticket(b)}${b.status === 'active' && b.start_date > date()
+      ? `<button class="link" data-act="ask" data-index="${i}">Отменить бронь</button>` : ''}</article>`).join('')
+    : empty('Здесь пока пусто','Выберите даты и найдите подходящий номер.','home','Найти номер')));
+}
+
+function back() {
+  if (screen === 'confirm') results();
+  else if (['done','cancel'].includes(screen)) return mine();
+  else home();
+}
+
+window.goBack = () => {
+  if (busy) return true;
+  if (!user || screen === 'home') return false;
+  run(back);
+  return true;
+};
+
+document.addEventListener('input', e => {
+  const {id,value} = e.target;
+  if (id === 'type') {
+    category = value;
+    results();
+  }
+  if (['start_date','end_date'].includes(id)) {
+    stay[id] = value;
+    e.target.previousElementSibling.textContent = value ? fmt(value) : 'Выбрать';
+  }
+  const box = app.querySelector('[role=alert]');
+  if (box) box.textContent = '';
+});
+
+const actions = {
+  register: () => auth('register'),
+  login: () => auth(),
+  logout: async () => { await api.logout(); auth(); },
+  plus: () => { stay.guests++; counter(); },
+  minus: () => { stay.guests--; counter(); },
+  home, back, mine, search, book,
+  choose: ({no}) => {
+    selected = result.rooms.find(r => r.room_number === Number(no));
+    intentKey = crypto.getRandomValues(new Uint32Array(4)).join('-');
+    confirmRoom();
+  },
+  ask: ({index}) => {
+    chosen = bookings[index];
+    view('cancel', ticket(chosen) + alertBox + primary('cancel','Отменить бронь','tick')
+      + link('mine','Оставить бронь'), 'Отменить бронь?');
+  },
+  cancel: async () => {
+    const b = await api.cancel(chosen.id);
+    view('done', '<h1>Бронь отменена</h1>' + ticket(b) + alertBox + primary('mine','Мои брони'));
+  },
+  retry: start
+};
+
+document.addEventListener('click', e => {
+  if (e.target.type === 'date' && e.target.showPicker) {
+    try { e.target.showPicker(); } catch { /* The system picker may already be open. */ }
+  }
+  const button = e.target.closest('button');
+  if (!button || button.disabled || button.dataset.act === 'submit') return;
+  run(() => actions[button.dataset.act](button.dataset));
+});
+
+async function start() {
+  try {
+    const session = await api.me();
+    if (!session.csrf_token) return auth();
+    user = session.user;
+    home();
+  } catch (e) {
+    if (e.status === 401) return auth();
+    view('offline', hero + '<h1>Не удалось открыть гостиницу</h1>' + alertBox + primary('retry','Повторить'));
+    throw e;
+  }
+}
+
+run(start);

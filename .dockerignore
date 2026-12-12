@@ -1,7 +1,8 @@
 .git
 build
 docs
-app
+app/src
+app/res
 engine
 tests
 scripts

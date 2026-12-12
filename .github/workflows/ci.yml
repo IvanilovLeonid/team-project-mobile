@@ -1,0 +1,76 @@
+name: Mobile
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: hotel
+          POSTGRES_PASSWORD: ci_only
+          POSTGRES_DB: hotel
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U hotel -d hotel"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL: postgres://hotel:ci_only@127.0.0.1:5432/hotel?sslmode=disable
+      COOKIE_SECURE: "false"
+      ALLOWED_ORIGINS: http://localhost:8080
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - run: go vet -tags integration ./...
+      - run: go test -race ./...
+      - run: go build -o hotel-api ./cmd/api
+      - run: ./hotel-api migrate
+      - run: go test -race -p 1 -tags integration -count=1 ./internal/...
+        env:
+          TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install -r tests/requirements.txt
+          python -m playwright install --with-deps chromium
+      - name: Playwright against the migrated database
+        run: |
+          ./hotel-api serve &
+          api_pid=$!
+          trap 'kill "$api_pid"' EXIT
+          curl -fsS --retry 10 --retry-connrefused http://localhost:8080/readyz
+          python tests/ui.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: playwright
+          path: demo/screenshots/web-*.png
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - run: bash build.sh debug
+        env:
+          APP_HOST: ${{ vars.APP_HOST }}
+      - run: bash tests/android/build-test.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-debug
+          path: |
+            build/Luchshaya-debug.apk
+            build/check/checks.apk

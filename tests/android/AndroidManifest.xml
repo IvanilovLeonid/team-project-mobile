@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ru.mad.luchshaya.tests">
- <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+ <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36"/>
  <application android:allowBackup="false" android:label="Luchshaya UI checks"/>
  <instrumentation android:name=".Scenario" android:targetPackage="ru.mad.luchshaya" />
 </manifest>

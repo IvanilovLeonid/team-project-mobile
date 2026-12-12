@@ -72,3 +72,17 @@ article .card{margin-bottom:0}
 .calendar{display:block;line-height:36px;font-size:15px}
 .dates input{position:absolute;inset:0;opacity:0;height:100%;width:100%}
 .dates label:focus-within{outline:2px solid #bd6638;border-radius:4px}
+[hidden]{display:none}
+.fields{padding:0 16px}
+.fields label{display:block;color:var(--mute);font-size:14px;padding:12px 0}
+.fields label+label{border-top:1px solid var(--line)}
+.fields input{font-size:16px;font-weight:400;color:var(--ink);cursor:text}
+.fields input::placeholder{color:#69776f}
+.account{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:8px 0}
+.account small{overflow-wrap:anywhere}
+.account button{width:auto;flex-shrink:0}
+.cover+h2{margin:18px 0}
+#progress:not(:empty){position:fixed;top:10px;left:50%;transform:translateX(-50%);background:var(--ink);color:white;padding:8px 14px;border-radius:20px;white-space:nowrap}
+.ticket b{display:block;color:var(--rust);font-size:14px;margin-bottom:12px}
+@media(max-height:440px){.hero,.cover{display:none}.brand{height:44px}header{height:58px}}
+@media(max-width:370px){header h1{font-size:22px}.info .row{flex-wrap:wrap}}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"hotel/mobile/app"
 	"hotel/mobile/internal/auth"
 	"hotel/mobile/internal/booking"
 	"hotel/mobile/internal/platform"
@@ -103,6 +104,7 @@ func runServe(logger *slog.Logger) error {
 	mux := http.NewServeMux()
 	mux.Handle("GET /healthz", platform.HealthHandler())
 	mux.Handle("GET /readyz", platform.ReadinessHandler(pool.Ping, 2*time.Second))
+	app.RegisterRoutes(mux)
 	handler.RegisterRoutes(mux)
 	booking.RegisterRoutes(mux, pool, sessions, cfg.AllowedOrigins, time.Now)
 

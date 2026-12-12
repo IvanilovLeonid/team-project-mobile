@@ -1,62 +1,61 @@
-# Лучшая · MAD 2026 · версия 1.0
+# Лучшая · бронирование номеров 2.0
 
-Автономное учебное Android-приложение на основе [hotel-booking-system](https://github.com/Erste-ritter/hotel-booking-system). Гость выбирает даты, число гостей и категорию, смотрит стоимость, подтверждает бронь и находит её в «Мои брони». Отменить можно до дня заезда включительно. Ввод реальных данных, оплата и отправка брони в гостиницу отсутствуют.
+Веб-клиент и Android WebView используют один Go API. PostgreSQL хранит сессии, каталог и историю. Сервер встраивает файлы из `app/web` при сборке, поэтому после правок интерфейса его нужно пересобрать. Старый движок в `engine` сохранён для истории версии 1.0.
 
-## Как посмотреть
+## Запуск из чистой копии
 
-Установите Luchshaya.apk на Android 10 или новее с актуальным Android System WebView. Для установки через ADB выполните команду ниже, указав путь к APK. Установка тестовой версии не требует аккаунта. Если на устройстве уже есть сборка с другим ключом, используйте отдельный профиль эмулятора без установленной версии.
+Понадобятся Git и Docker с Compose v2. Для локального запуска освободите порты 5432 и 8080. Выполняйте команды в Bash. В ещё не опубликованной рабочей копии начните с третьей команды.
 
-```bash
-adb install -r Luchshaya.apk
-adb shell am start -n ru.mad.luchshaya/.MainActivity
+```sh
+git clone https://github.com/IvanilovLeonid/team-project-mobile.git
+cd team-project-mobile
+docker compose up --build -d --wait
+curl -fsS http://localhost:8080/readyz
 ```
 
-Демонстрационные данные создаются из engine/booking.go. Сразу после запуска оставьте два гостя и две ночи, выберите «Стандарт» → «Показать номера» → № 203 → «Забронировать». Итог 8 400 ₽. Повторный поиск с той же категорией и датами даёт пустой список. Для сброса отмените бронь. Удаление приложения также удалит его локальные данные.
+Откройте [localhost:8080](http://localhost:8080/). Ожидается форма входа. Создайте учебную учётную запись с адресом в домене example.test и паролем от 12 символов. При старте применяются обе миграции и добавляются семь номеров. Том сохраняет историю после `docker compose down`. Для диагностики используйте `docker compose logs api postgres`.
 
-Вспомогательный файл Luchshaya.html откройте в Chromium на компьютере с разрешённым локальным хранилищем. Он содержит то же ядро Go и интерфейс, работает без сервера. Для защиты показывайте приложение Android. Состояние разных копий и устройств не синхронизируется.
+Только локальный Compose использует HTTP с `COOKIE_SECURE=false`. Адрес в браузере должен совпадать с `ALLOWED_ORIGINS`. Для запуска без Docker см. [настройку API](cmd/api/README.md). Понадобятся Go 1.26.12 и PostgreSQL 16 с расширением btree_gist.
 
-## Сборка из архива
+## Автоматические проверки
 
-Среда проверки — Linux x86_64, Bash, zip, Go 1.24.4, JDK 17 Corretto, Android SDK Platform 35, Build Tools 35.0.0, Platform Tools для ADB. На компьютере с Android Studio пакеты SDK можно установить через SDK Manager. Установите JAVA_HOME на JDK 17 и добавьте его bin и Go в PATH. Версии модулей извне не нужны, используются только стандартная библиотека Go и Android SDK. Сборка не использует Gradle. Для Windows используйте Linux с Linux-версией SDK.
+Используйте отдельную учебную базу без броней на ближайшие дни. Пример рассчитан на стандартные настройки локального Compose. Тесты создают синтетические записи. Для race нужен C-компилятор.
 
-Распакуйте архив, откройте каталог Luchshaya. Укажите фактический путь к SDK.
-
-```bash
-export ANDROID_HOME="$HOME/Android/Sdk"
-export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
-go test -count=1 -v ./engine
-bash build.sh
-adb install -r build/Luchshaya.apk
-adb shell am start -n ru.mad.luchshaya/.MainActivity
+```sh
+export TEST_DATABASE_URL='postgres://hotel:hotel_local_password@127.0.0.1:5432/hotel?sslmode=disable'
+go vet -tags integration ./...
+go test -race ./...
+go test -race -p 1 -tags integration -count=1 ./internal/...
+go build -o hotel-api ./cmd/api
+go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r tests/requirements.txt
+python -m playwright install --with-deps chromium
+python tests/ui.py
 ```
 
-При успехе тесты выводят PASS, проверка APK — Verifies. Для подписи build.sh создаёт локальный отладочный ключ в build. Он не включён в архив и не предназначен для выпуска в магазине. При пересборке из чистой копии подпись меняется. Сохраните каталог build для обновления своих локальных сборок.
+Для другого стенда задайте `BASE_URL`, для установленного Chromium — `CHROMIUM` с путём к исполняемому файлу. Снимки перезаписываются в [demo/screenshots](demo/screenshots). При 429 дождитесь окончания окна ограничения запросов. [CI](.github/workflows/ci.yml) поднимает отдельную БД и собирает тестовый APK.
 
-## Проверки
+## Android 10 и новее
 
-- Модульные тесты находятся в engine/booking_test.go. Для проверки пересечения отдельно запустите `go test -v ./engine -run TestOverlap`.
-- Для запуска веб-теста нужны Python 3, Playwright 1.62.0 и Chromium. Задайте CHROMIUM путём к исполняемому файлу браузера, если он не в PATH. Тест поднимает временный HTTP-сервер только на 127.0.0.1, использует новый профиль, обновляет снимки web-*.
-- Для теста Android нужен чистый эмулятор с установленным APK из той же сборки. Тест оформляет и отменяет одну бронь. Он не запускает сценарий при непустой истории. Устанавливать тестовый APK на личный телефон не требуется.
+Нужны JDK 17, Android SDK с `ANDROID_HOME`, platform-tools, Build Tools 36.0.0, платформа 36 и актуальный WebView. У приложения одно разрешение INTERNET для загрузки страницы и запросов API. Принимается только заданный HTTPS-домен на стандартном порту с доверенным системным сертификатом.
 
-```bash
-bash build.sh web
-python3 preview.py
-python3 -m pip install playwright==1.62.0
-python3 tests/ui.py
-```
+1. Разверните сервер за TLS-прокси, направив весь трафик на API. Установите `COOKIE_SECURE=true`, `ALLOWED_ORIGINS=https://ваш-домен`, замените локальные реквизиты БД и пересоздайте сервис. Проверьте /readyz по HTTPS.
+2. Задайте `APP_HOST` равным DNS-имени этого стенда без схемы, порта и пути. В CI используйте переменную репозитория с таким же именем. Без неё debug собирается с заглушкой hotel.example.org только для проверки сборки.
+3. На отдельном тестовом эмуляторе с пустым профилем выполните команды ниже. Инструментальный тест создаёт пользователя и бронирует № 203, затем отменяет бронь. Успех обозначается строкой PASS.
 
-```bash
+```sh
+sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'platform-tools'
+bash build.sh debug
 bash tests/android/build-test.sh
+adb install -r build/Luchshaya-debug.apk
 adb install -r build/check/checks.apk
 adb shell am instrument -w ru.mad.luchshaya.tests/.Scenario
 ```
 
-## Материалы для сдачи
+Для релиза передайте через защищённое окружение `RELEASE_STORE` (путь к хранилищу), `STORE_PASS`, `KEY_ALIAS`, `KEY_PASS` и реальный `APP_HOST`. Команда `bash build.sh release` запускает R8, выравнивание и подпись, проверяет сертификат и target SDK. Сохраните `build/mapping.txt` отдельно для разбора ошибок. Сверьте SHA-256 сертификата с релизным ключом. На чистом устройстве установите именно `build/Luchshaya-release.apk` и пройдите [ручной сценарий](demo/defense.md). Ключи и пароли в Git не добавляйте.
 
-- [Архитектура и анализ исходного Go-проекта](docs/architecture.md)
-- [Ручная приёмка с ожидаемыми результатами](docs/acceptance.md)
-- [Использование ИИ](docs/ai-usage.md)
-- [Протокол проверок](demo/test-summary.md) и [снимки](demo/screenshots/)
-- [Подготовка к защите](docs/defense.md)
+## Материалы
 
-Версия сдачи 1.0 распространяется архивом. Исходная веб-версия — 47d0e85cc59b811b098eff3b7d8e040d2298faf9. Локальная заглушка рассчитана на одного пользователя и один профиль. Горизонт проживания ограничен 365 ночами, вместимость от одного до четырёх гостей. Сервер, паспортные формы, управление гостиницей, обмен данными с PostgreSQL и защита от конфликтов между разными устройствами вне границ этой версии.
+[Сводка проверок](demo/test-summary.md) · [Защита](demo/defense.md) · [Приёмка](docs/acceptance.md) · [Архитектура](docs/architecture.md) · [Модель угроз](docs/threat-model.md) · [OpenAPI](api/openapi.yaml) · [Использование ИИ](docs/ai-usage.md)

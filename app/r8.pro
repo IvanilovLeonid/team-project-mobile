@@ -1,0 +1,2 @@
+-keep public class ru.mad.luchshaya.MainActivity extends android.app.Activity { public <init>(); }
+-keepattributes InnerClasses,EnclosingMethod

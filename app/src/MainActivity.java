@@ -1,65 +1,91 @@
 package ru.mad.luchshaya;
 
 import android.app.Activity;
+import android.graphics.Insets;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.view.WindowInsets;
 import android.webkit.*;
-import android.graphics.Color;
-import android.view.*;
-import java.io.*;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.window.OnBackInvokedDispatcher;
 
 public final class MainActivity extends Activity {
     private WebView web;
-    private static final String ORIGIN = "https://appassets.androidplatform.net/";
+    private static final String ORIGIN = "https://" + Endpoint.HOST + "/";
+
+    static boolean allowed(Uri url) {
+        return "https".equals(url.getScheme())
+                && Endpoint.HOST.equalsIgnoreCase(url.getEncodedAuthority());
+    }
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        FrameLayout root = new FrameLayout(this);
+        WebView.setWebContentsDebuggingEnabled(false);
         web = new WebView(this);
-        web.setBackgroundColor(Color.rgb(248,247,241));
+        root.addView(web);
+        Button retry = new Button(this);
+        retry.setText("Нет соединения. Повторить");
+        retry.setVisibility(Button.GONE);
+        retry.setOnClickListener(v -> web.loadUrl(ORIGIN));
+        root.addView(retry);
         WebSettings settings = web.getSettings();
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
-        settings.setDomStorageEnabled(true);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setJavaScriptEnabled(true);
-        settings.setBlockNetworkLoads(true);
-        web.setWebChromeClient(new WebChromeClient());
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView w, WebResourceRequest r) {
-                return true;
+                return !allowed(r.getUrl());
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView w, WebResourceRequest r) {
-                String url = r.getUrl().toString();
-                if (url.startsWith(ORIGIN)) {
-                    String path = url.substring(ORIGIN.length());
-                    if (path.matches("[A-Za-z0-9_-]+[.](html|js|css|svg|wasm)")) {
-                        String mime = path.endsWith(".js") ? "application/javascript" :
-                            path.endsWith(".wasm") ? "application/wasm" :
-                            path.endsWith(".css") ? "text/css" :
-                            path.endsWith(".svg") ? "image/svg+xml" : "text/html";
-                        try {
-                            return new WebResourceResponse(mime, path.endsWith(".wasm") ? null : "UTF-8", getAssets().open(path));
-                        } catch (IOException ignored) { }
-                    }
-                }
-                return new WebResourceResponse("text/plain","UTF-8",null);
+                return allowed(r.getUrl()) ? null : new WebResourceResponse("text/plain", "UTF-8", null);
+            }
+            @Override public void onPageStarted(WebView w, String url, android.graphics.Bitmap icon) {
+                retry.setVisibility(Button.GONE);
+            }
+            @Override public void onReceivedError(WebView w, WebResourceRequest r, WebResourceError error) {
+                if (r.isForMainFrame()) retry.setVisibility(Button.VISIBLE);
+            }
+            @Override public void onReceivedHttpError(WebView w, WebResourceRequest r, WebResourceResponse response) {
+                if (r.isForMainFrame()) retry.setVisibility(Button.VISIBLE);
             }
         });
-        setContentView(web);
-        if (android.os.Build.VERSION.SDK_INT >= 35) {
-            web.setOnApplyWindowInsetsListener((v, insets) -> {
-                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                v.setPadding(bars.left,bars.top,bars.right,bars.bottom);
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            root.setOnApplyWindowInsetsListener((v, insets) -> {
+                Insets safe = insets.getInsets(WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                v.setPadding(safe.left, safe.top, safe.right, safe.bottom);
                 return WindowInsets.CONSUMED;
             });
         }
-        getWindow().setStatusBarColor(Color.rgb(248,247,241));
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
-        web.loadUrl(ORIGIN+"index.html");
+        setContentView(root);
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::navigateBack);
+        }
+        web.loadUrl(ORIGIN);
     }
-    @Override public void onBackPressed() {
+
+    private void navigateBack() {
         web.evaluateJavascript("window.goBack && window.goBack()", result -> {
             if (!"true".equals(result)) finish();
         });
     }
+
+    @Override public void onBackPressed() { navigateBack(); }
+
+    @Override protected void onPause() {
+        super.onPause();
+        CookieManager.getInstance().flush();
+    }
+
     @Override protected void onDestroy() {
+        ((FrameLayout) web.getParent()).removeView(web);
         web.destroy();
         super.onDestroy();
     }
