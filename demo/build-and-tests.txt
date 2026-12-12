@@ -1,0 +1,24 @@
+=== RUN   TestPriceAndGuests
+--- PASS: TestPriceAndGuests (0.00s)
+=== RUN   TestDates
+--- PASS: TestDates (0.00s)
+=== RUN   TestOverlap
+--- PASS: TestOverlap (0.00s)
+=== RUN   TestFilterAndCancel
+--- PASS: TestFilterAndCancel (0.00s)
+PASS
+coverage: 89.6% of statements
+ok  	hotel/mobile/engine	0.010s	coverage: 89.6% of statements
+Note: app/src/MainActivity.java uses or overrides a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+Generating 2,048 bit RSA key pair and self-signed certificate (SHA256withRSA) with a validity of 3,650 days
+	for: CN=Android Debug
+Verifies
+Verified using v1 scheme (JAR signing): false
+Verified using v2 scheme (APK Signature Scheme v2): false
+Verified using v3 scheme (APK Signature Scheme v3): true
+Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 1
+PASS: invalid dates, filters, total, booking, reload, conflict, cancel, layouts

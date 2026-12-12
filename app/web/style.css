@@ -1,0 +1,74 @@
+*{box-sizing:border-box}
+:root{--ink:#143e37;--mute:#596961;--line:#e4e6dd;--paper:#f8f7f1;--rust:#994426}
+body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.4 Arial,sans-serif}
+main,nav{max-width:560px;margin:auto}
+main{padding:0 20px 96px}
+button,input,select{font:inherit;color:inherit;min-height:48px;cursor:pointer;background:transparent;border:0;padding:0;max-width:100%;min-width:0}
+button:active{opacity:.7}
+:focus-visible{outline:3px solid #bd6638;outline-offset:1px}
+button,span,header,nav,.row,.counter,.brand{display:flex;align-items:center}
+button{justify-content:center}
+svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+h1,h2,.brand{font-family:Georgia,serif;font-weight:500;line-height:1.1}
+h1{font-size:32px;margin:22px 0 16px}
+h2{font-size:23px;margin:0}
+.brand{font-size:27px;height:65px;gap:8px}
+.brand span{color:var(--rust)}
+.brand small{margin-left:auto;background:#ede9db;padding:6px 12px;border-radius:20px;font:13px Arial;color:#665033}
+.hero img,.cover{width:100%;display:block;border-radius:22px;object-fit:cover;height:clamp(120px,22vh,225px)}
+.card,.search{background:#fff;border-radius:20px;border:1px solid var(--line);margin-bottom:14px}
+.search,.info,.ticket{padding:0 16px}
+.dates{display:grid;grid-template-columns:1fr 1fr;padding:14px 0 7px}
+.dates label{min-width:0}
+.dates label+label{border-left:1px solid var(--line);padding-left:12px}
+.dates span,.row span{gap:7px}
+.dates span{font-size:14px;color:var(--mute)}
+.dates svg{width:17px}
+input{display:block;width:100%;min-height:36px;font-size:16px;font-weight:600;text-align:left}
+input::-webkit-date-and-time-value{text-align:left;margin:0}
+input::-webkit-calendar-picker-indicator{display:none}
+.row{min-height:60px;justify-content:space-between;border-top:1px solid var(--line);gap:4px}
+.counter button{width:48px;font-size:24px;border:1px solid var(--line);border-radius:16px;background:var(--paper)}
+.counter b{text-align:center;width:34px}
+.counter button:disabled{opacity:.35}
+select{max-width:54%;text-align:right;font-size:15px}
+.primary{min-height:56px;width:100%;border-radius:17px;background:var(--ink);color:white;gap:14px;font-weight:600}
+.note{text-align:center;font-size:12px;margin:13px 0}
+p,small,.label{color:var(--mute)}
+nav{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--line);justify-content:space-around}
+nav button{width:50%;height:68px;flex-direction:column;gap:4px;font-size:13px;color:var(--mute)}
+nav button[aria-current=true]{font-weight:bold;color:var(--ink)}
+nav button[aria-current=true] svg{background:#e5eee6;width:60px;height:29px;padding:4px;border-radius:20px}
+header{gap:8px;height:78px}
+header h1{font-size:26px;margin:0}
+header button{width:48px;background:white;border-radius:50%;border:1px solid var(--line)}
+.summary{display:block;text-align:left;font-size:15px;line-height:1.7}
+.summary u{color:var(--rust);margin-left:4px}
+.label{font-size:14px}
+.room{width:100%;text-align:left;justify-content:flex-start;gap:12px;padding:10px}
+.room svg{margin-left:auto;width:17px}
+.photo{width:27%;height:105px;border-radius:13px;object-fit:cover}
+.room p{font-size:13px;margin:5px 0 9px}
+.room h2{font-size:21px;overflow-wrap:anywhere}
+.room small{font-size:12px}
+.p305,.p402{filter:hue-rotate(27deg)}
+.p401,.p302{filter:hue-rotate(-20deg)}
+.p204,.p101{filter:saturate(.6)}
+.info .row:first-child{border:0}
+strong{font-size:18px}
+.ticket{padding-top:19px}
+.ticket p{margin:10px 0}
+.empty{text-align:center;padding:54px 0 16px}
+.empty>svg{width:42px;height:42px;margin-bottom:22px}
+.seal{display:grid;place-items:center;margin:auto;width:82px;height:82px;border-radius:50%;background:#dfeddf}
+.seal svg{width:42px;height:42px}
+.link{width:100%;color:var(--rust);text-decoration:underline}
+article{margin-bottom:25px}
+article .card{margin-bottom:0}
+[role=alert]:not(:empty){border-radius:13px;color:#8f301b;background:#ffeadf;padding:12px;margin-bottom:12px;font-size:15px}
+@media(max-width:370px){main{padding-left:12px;padding-right:12px}.search{padding:0 10px}.room{gap:7px}.room svg{display:none}input{font-size:14px}.dates label+label{padding-left:8px}}
+@media(max-height:700px){.hero img{height:111px}.brand{height:53px}h1{margin:14px 0;font-size:28px}nav button{height:58px}}
+.dates label{position:relative}
+.calendar{display:block;line-height:36px;font-size:15px}
+.dates input{position:absolute;inset:0;opacity:0;height:100%;width:100%}
+.dates label:focus-within{outline:2px solid #bd6638;border-radius:4px}
