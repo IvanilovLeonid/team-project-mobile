@@ -4,6 +4,7 @@ docs
 app
 engine
 tests
+scripts
 demo
 *.zip
 *.jks

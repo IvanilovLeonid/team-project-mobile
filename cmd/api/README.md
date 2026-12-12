@@ -64,6 +64,14 @@ go run ./cmd/api serve
 
 ## Проверки
 
+Полный smoke-прогон с Docker (запускать в обычном терминале, не в песочнице Claude):
+
+```bash
+bash scripts/verify-role-a.sh
+```
+
+Скрипт поднимает compose, проверяет health/ready, регистрацию, `me`, CSRF, logout, rate limit, таблицы БД, тесты и интеграцию с PostgreSQL. Стек остаётся запущенным; остановка — `docker compose down`.
+
 ```bash
 go test -count=1 ./...
 go test -race -count=1 ./...
