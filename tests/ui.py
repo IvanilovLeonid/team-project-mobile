@@ -8,7 +8,7 @@ from playwright.sync_api import expect, sync_playwright
 
 
 BASE_URL = os.getenv("BASE_URL", "http://localhost:8080").rstrip("/")
-SHOTS = Path(__file__).resolve().parents[1] / "demo" / "screenshots"
+SHOTS = Path(os.getenv("SHOT_DIR", Path(__file__).resolve().parents[1] / "demo" / "screenshots"))
 PASSWORD = secrets.token_urlsafe(24)
 
 
@@ -106,7 +106,13 @@ def concurrent_booking(a, b):
 
 
 def lifecycle(a, b):
-    a.goto(BASE_URL + "/")
+    response = a.goto(BASE_URL + "/")
+    if not response or not response.ok or not a.locator("main#app").count():
+        status = response.status if response else "no response"
+        raise RuntimeError(
+            f"Hotel app not found at {a.url} (HTTP {status}). "
+            "Check BASE_URL. For Start-Hotel.cmd use http://127.0.0.1:18279."
+        )
     expect(a.locator("h1")).to_have_text("Вход")
     shot(a, "01-auth")
     email = register(a)
