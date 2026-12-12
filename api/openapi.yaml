@@ -1,7 +1,7 @@
 openapi: 3.1.0
 
 info:
-  title: Luchshaya Auth API
+  title: Luchshaya Booking API
   version: 1.0.0
   description: |
     Authentication, server-side sessions, CSRF protection and role-based
@@ -26,6 +26,7 @@ servers:
 tags:
   - name: Health
   - name: Auth
+  - name: Booking
 
 paths:
   /healthz:
@@ -211,6 +212,130 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/v1/rooms:
+    get:
+      tags: [Booking]
+      operationId: searchRooms
+      summary: Available rooms for 1–365 nights, including arrival and excluding departure
+      parameters:
+        - name: start_date
+          in: query
+          required: true
+          description: Today (UTC) or later.
+          schema: {type: string, format: date}
+        - name: end_date
+          in: query
+          required: true
+          schema: {type: string, format: date}
+        - name: guests
+          in: query
+          required: true
+          schema: {type: integer, minimum: 1, maximum: 4}
+        - name: type
+          in: query
+          description: Exact category name. Empty matches all categories.
+          schema: {type: string, examples: [Стандарт]}
+      responses:
+        "200":
+          description: Available rooms by nightly rate, then room number.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rooms, nights]
+                properties:
+                  rooms:
+                    type: array
+                    items: {$ref: "#/components/schemas/Room"}
+                  nights: {type: integer, minimum: 1, maximum: 365}
+        "422": {$ref: "#/components/responses/ValidationError"}
+        "500": {$ref: "#/components/responses/InternalError"}
+
+  /api/v1/bookings:
+    get:
+      tags: [Booking]
+      operationId: listBookings
+      summary: My active and cancelled bookings, newest first
+      security: [{cookieAuth: []}]
+      responses:
+        "200":
+          description: Only the authenticated user's bookings.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [bookings]
+                properties:
+                  bookings:
+                    type: array
+                    items: {$ref: "#/components/schemas/Booking"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "500": {$ref: "#/components/responses/InternalError"}
+    post:
+      tags: [Booking]
+      operationId: createBooking
+      summary: Book a room at its current nightly rate
+      security: [{cookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+        - $ref: "#/components/parameters/BookingCSRF"
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Unique per user and booking intent. Reuse for retries only.
+          schema: {type: string, pattern: '^[!-~]{1,128}$'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateBooking"
+      responses:
+        "201":
+          description: Booking created.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Booking"}
+        "200":
+          description: Same key and payload. Returns the current state of the original booking.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Booking"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/BookingConflict"}
+        "413": {$ref: "#/components/responses/TooLarge"}
+        "415": {$ref: "#/components/responses/UnsupportedMediaType"}
+        "422": {$ref: "#/components/responses/ValidationError"}
+        "500": {$ref: "#/components/responses/InternalError"}
+
+  /api/v1/bookings/{id}/cancel:
+    post:
+      tags: [Booking]
+      operationId: cancelBooking
+      summary: Cancel my active booking before the arrival day (UTC)
+      security: [{cookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+        - $ref: "#/components/parameters/BookingCSRF"
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: Booking cancelled. The room is available again.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Booking"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/BookingConflict"}
+        "500": {$ref: "#/components/responses/InternalError"}
+
 components:
   securitySchemes:
     cookieAuth:
@@ -220,6 +345,12 @@ components:
       description: Opaque session token. `HttpOnly; SameSite=Strict; Path=/`.
 
   parameters:
+    BookingCSRF:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      description: Value of the csrf cookie for this session.
+      schema: {type: string}
     CSRFToken:
       name: X-CSRF-Token
       in: header
@@ -257,6 +388,16 @@ components:
         type: string
 
   responses:
+    NotFound:
+      description: Unknown room, unknown booking or booking owned by another user.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    BookingConflict:
+      description: room_unavailable, idempotency_conflict or cannot_cancel.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
     BadRequest:
       description: Malformed JSON, unknown fields or an invalid request shape.
       headers:
@@ -432,3 +573,37 @@ components:
           type: string
           minLength: 1
           maxLength: 128
+
+    Room:
+      type: object
+      required: [room_number, capacity, type, price]
+      properties:
+        room_number: {type: integer, minimum: 1}
+        capacity: {type: integer, minimum: 1, maximum: 4}
+        type: {type: string}
+        price: {type: integer, minimum: 1, description: Nightly price in whole rubles.}
+
+    BookingFields:
+      type: object
+      required: [room_id, start_date, end_date, guests]
+      properties:
+        room_id: {type: integer, minimum: 1, description: The room_number from search.}
+        start_date: {type: string, format: date}
+        end_date: {type: string, format: date}
+        guests: {type: integer, minimum: 1, maximum: 4}
+
+    CreateBooking:
+      description: Arrival today (UTC) or later, departure 1–365 nights after arrival.
+      allOf:
+        - $ref: "#/components/schemas/BookingFields"
+      unevaluatedProperties: false
+
+    Booking:
+      allOf:
+        - $ref: "#/components/schemas/BookingFields"
+        - type: object
+          required: [id, total, status]
+          properties:
+            id: {type: string, format: uuid}
+            total: {type: integer, format: int64, description: Total in whole rubles.}
+            status: {type: string, enum: [active, cancelled]}

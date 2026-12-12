@@ -1,6 +1,6 @@
-# Auth API (Role A)
+# API авторизации и бронирования
 
-Серверная часть с регистрацией, входом, серверными сессиями, CSRF, rate limit и RBAC. Домены бронирования и клиент — зоны B и C; в этом каталоге только платформа и auth.
+Серверная часть с регистрацией, входом, серверными сессиями, CSRF, rate limit и RBAC. Сервер также обслуживает поиск номеров, создание, просмотр и отмену своих броней. См. [OpenAPI](../../api/openapi.yaml) и [проверки бронирования](../../docs/acceptance.md).
 
 ## Быстрый запуск через Docker Compose
 
@@ -59,6 +59,10 @@ go run ./cmd/api serve
 | `POST` | `/api/v1/auth/login` | публичный |
 | `POST` | `/api/v1/auth/logout` | сессия + `X-CSRF-Token` |
 | `GET` | `/api/v1/auth/me` | сессия |
+| `GET` | `/api/v1/rooms` | публичный |
+| `GET` | `/api/v1/bookings` | сессия, только свои брони |
+| `POST` | `/api/v1/bookings` | сессия + `X-CSRF-Token` + `Idempotency-Key` |
+| `POST` | `/api/v1/bookings/{id}/cancel` | владелец + `X-CSRF-Token` |
 
 Ошибки: `{"code","message","request_id"}`. Cookie `sid` — `HttpOnly; SameSite=Strict`; cookie `csrf` читается клиентом и отправляется в `X-CSRF-Token` для изменяющих запросов с сессией.
 
@@ -81,7 +85,7 @@ go test -count=1 ./engine
 
 # Только при наличии PostgreSQL:
 TEST_DATABASE_URL='postgres://hotel:CHANGE_ME@localhost:5432/hotel?sslmode=disable' \
-  go test -tags integration ./internal/auth
+  go test -tags integration ./internal/auth ./internal/booking
 ```
 
 Без `TEST_DATABASE_URL`/`DATABASE_URL` интеграционный тест пропускается. OpenAPI: `api/openapi.yaml`. Модель угроз: `docs/threat-model.md`.
