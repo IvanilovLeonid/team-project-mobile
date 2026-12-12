@@ -1,0 +1,434 @@
+openapi: 3.1.0
+
+info:
+  title: Luchshaya Auth API
+  version: 1.0.0
+  description: |
+    Authentication, server-side sessions, CSRF protection and role-based
+    authorization for the «Лучшая» booking project.
+
+    Common contract:
+      - Errors use `{ "code": "...", "message": "...", "request_id": "..." }`.
+      - The session is an opaque token in the `sid` cookie
+        (`HttpOnly; Secure` when COOKIE_SECURE=true; `SameSite=Strict; Path=/`).
+      - Mutating requests that carry a session must send `X-CSRF-Token` with the
+        value of the non-HttpOnly `csrf` cookie (double submit).
+      - When an `Origin` header is present it must match ALLOWED_ORIGINS.
+      - Every response carries `X-Request-ID`.
+    Only synthetic test accounts and data are used.
+
+servers:
+  - url: http://localhost:8080
+    description: Local development (COOKIE_SECURE=false)
+  - url: https://localhost:8080
+    description: Local TLS or production-like deployment
+
+tags:
+  - name: Health
+  - name: Auth
+
+paths:
+  /healthz:
+    get:
+      tags: [Health]
+      operationId: healthz
+      summary: Liveness probe
+      description: Always returns 200 while the process is alive.
+      responses:
+        "200":
+          description: Process is alive.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: ["ok"]
+
+  /readyz:
+    get:
+      tags: [Health]
+      operationId: readyz
+      summary: Readiness probe
+      description: Pings PostgreSQL with a short timeout and returns 503 when it is not ready.
+      responses:
+        "200":
+          description: Database is reachable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: ["ready"]
+        "503":
+          $ref: "#/components/responses/NotReady"
+
+  /api/v1/auth/register:
+    post:
+      tags: [Auth]
+      operationId: register
+      summary: Register a guest account
+      description: |
+        Normalises the email to lower case, validates the password length
+        (12..128 characters), creates a user with role `guest`, starts a session
+        and sets the `sid` and `csrf` cookies. The client must not send a role:
+        unknown JSON fields are rejected.
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "201":
+          description: Account created and session started.
+          headers:
+            Set-Cookie:
+              $ref: "#/components/headers/SetCookie"
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      summary: Sign in
+      description: |
+        Verifies the password with Argon2id and creates a fresh session, revoking
+        any session presented in the `sid` cookie (session rotation). Unknown
+        emails and wrong passwords both return the same generic 401 response.
+        Five failed attempts per IP + email per 15 minutes are allowed.
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Authenticated; new session cookies are set.
+          headers:
+            Set-Cookie:
+              $ref: "#/components/headers/SetCookie"
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/InvalidCredentials"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logout
+      summary: Sign out
+      description: |
+        Revokes the current session and clears the `sid` and `csrf` cookies.
+        Idempotent: a request without a session still returns 204. When a session
+        is present, `X-CSRF-Token` is required.
+      security:
+        - cookieAuth: []
+        - {}
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/Origin"
+      responses:
+        "204":
+          description: Session revoked (if any) and cookies cleared.
+          headers:
+            Set-Cookie:
+              $ref: "#/components/headers/SetCookie"
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/auth/me:
+    get:
+      tags: [Auth]
+      operationId: me
+      summary: Current user
+      description: |
+        Returns the authenticated user. When the non-HttpOnly `csrf` cookie
+        matches the session, its value is also returned as `csrf_token`.
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Current user.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: sid
+      description: Opaque session token. `HttpOnly; SameSite=Strict; Path=/`.
+
+  parameters:
+    CSRFToken:
+      name: X-CSRF-Token
+      in: header
+      required: false
+      description: |
+        Value of the non-HttpOnly `csrf` cookie (double submit). Required when a
+        valid `sid` session is present; a session-less idempotent logout still
+        returns 204.
+      schema:
+        type: string
+    Origin:
+      name: Origin
+      in: header
+      required: false
+      description: Browser origin. If present it must be listed in ALLOWED_ORIGINS.
+      schema:
+        type: string
+        format: uri
+
+  headers:
+    RequestId:
+      description: Correlation ID generated by the API and included in error bodies.
+      schema:
+        type: string
+    RetryAfter:
+      description: Seconds until the rate-limit window resets.
+      schema:
+        type: integer
+        minimum: 1
+    SetCookie:
+      description: |
+        Sets `sid` (HttpOnly) and `csrf` (readable) cookies on login/register,
+        and expires both on logout.
+      schema:
+        type: string
+
+  responses:
+    BadRequest:
+      description: Malformed JSON, unknown fields or an invalid request shape.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestId"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unauthorized:
+      description: No valid session.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestId"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    InvalidCredentials:
+      description: Generic response for an unknown email, a wrong password or a disabled account.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestId"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: CSRF token mismatch, disallowed Origin or insufficient role.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestId"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Conflict:
+      description: Email is already registered.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestId"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    ValidationError:
+      description: A field failed validation (for example password length).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestId"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    TooLarge:
+      description: Request body exceeds 1 MiB.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestId"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    UnsupportedMediaType:
+      description: Content-Type is not application/json.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestId"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    RateLimited:
+      description: Too many login or registration attempts.
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
+        X-Request-ID:
+          $ref: "#/components/headers/RequestId"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotReady:
+      description: A required dependency is unavailable.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestId"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    InternalError:
+      description: Unexpected server error. Details are only written to structured logs.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestId"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          description: Machine-readable error code.
+          examples: ["invalid_credentials", "csrf_failed", "rate_limited"]
+        message:
+          type: string
+          description: Human-readable message, safe to display.
+        request_id:
+          type: string
+          description: Matches the X-Request-ID response header.
+
+    User:
+      type: object
+      additionalProperties: false
+      required: [id, email, role]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+          enum: [guest, admin]
+
+    AuthResponse:
+      type: object
+      additionalProperties: false
+      required: [user]
+      properties:
+        user:
+          $ref: "#/components/schemas/User"
+        csrf_token:
+          type: string
+          description: |
+            Plaintext CSRF token for the `X-CSRF-Token` header. Present on
+            register/login and on `me` when the `csrf` cookie matches the session.
+
+    RegisterRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password:
+          type: string
+          minLength: 12
+          maxLength: 128
+          description: Counted in Unicode code points.
+
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128

@@ -1,0 +1,16 @@
+.git
+build
+docs
+app
+engine
+tests
+demo
+*.zip
+*.jks
+*.keystore
+*.apk
+.env
+.env.*
+AGENTS.md
+CLAUDE.md
+README.md

@@ -3,6 +3,7 @@ build/
 *.keystore
 *.apk
 .env*
+!.env.example
 .idea/
 local.properties
 __pycache__/

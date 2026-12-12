@@ -1,0 +1,39 @@
+# Local development stack: PostgreSQL 16 + the auth API.
+# The default password is a synthetic local placeholder, not a secret.
+# For any shared environment supply real values through the environment or a
+# secret store and set COOKIE_SECURE=true behind TLS.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-hotel}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hotel_local_password}
+      POSTGRES_DB: ${POSTGRES_DB:-hotel}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-hotel} -d ${POSTGRES_DB:-hotel}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: .
+    environment:
+      ADDR: ":8080"
+      DATABASE_URL: "postgres://${POSTGRES_USER:-hotel}:${POSTGRES_PASSWORD:-hotel_local_password}@postgres:5432/${POSTGRES_DB:-hotel}?sslmode=disable"
+      SESSION_TTL: "${SESSION_TTL:-168h}"
+      # Local development is plain HTTP, so Secure cookies would not be sent.
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-http://localhost:8080}"
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:
